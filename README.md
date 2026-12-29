@@ -30,24 +30,19 @@ matching to within 5×10⁻⁷.
 
 ## Install
 
-Once the package is published on
-[blood.supply](https://blood.supply), add it to your
-`package.blood`:
-
-```blood
-Package {
-    name: "myapp"
-    version: "0.1.0"
-    caps: []
-    toolchain: "0.0.26"
-    deps: [
-        Dep { name: "whatlang", source: .Blood, caps: [] }
-    ]
-}
+```sh
+blood pkg add github:Zul-Qarnain/blood-whatlang@v0.1.0 --name whatlang
+blood pkg lock
 ```
 
-Until then, depend on a local checkout through a workspace
-path dependency.
+Or from the [blood.supply registry](https://blood.supply/registry/#/zul-qarnain/whatlang):
+
+```sh
+blood pkg add zul-qarnain/whatlang
+blood pkg lock
+```
+
+No caps or grants lines are needed: this package asks for nothing.
 
 ## Quick start
 
