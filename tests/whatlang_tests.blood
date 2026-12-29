@@ -466,3 +466,40 @@ test "script name roundtrip and lang coverage" {
         assert found
     }
 }
+
+test "empty allowlist allows nothing for multi language scripts" {
+    // Rust stores the allowlist as an Option: with_allowlist([])
+    // is not the same as Detector.new(). Latin/Cyrillic text
+    // returns .None; a single-language script still answers
+    // (the documented upstream quirk).
+    let empty = whatlang.Detector.with_allowlist([])
+    assert empty.detect("There is no reason not to learn Esperanto.").is_none()
+    assert empty.detect_lang("Мы хотим видеть дальше, чем окна дома напротив")
+        .is_none()
+    assert empty.detect_lang("আমি বাংলায় গান গাই এবং ঢাকায় থাকি।")
+        == .Some(whatlang.Lang.Ben)
+    // Mandarin denied-by-empty-allowlist flips to Japanese,
+    // exactly as when Mandarin is explicitly denied.
+    assert empty.detect_lang("水") == .Some(whatlang.Lang.Jpn)
+    assert whatlang.Detector.new()
+        .detect_lang("There is no reason not to learn Esperanto.")
+        == whatlang.detect_lang("There is no reason not to learn Esperanto.")
+}
+
+test "detect reliable only answers when confident" {
+    match whatlang.detect_reliable("আমি বাংলায় গান গাই এবং ঢাকায় থাকি।") {
+        .Some(info) => assert info.lang == whatlang.Lang.Ben,
+        .None => assert false,
+    }
+    // Short text detects unreliably upstream; reliable-only
+    // detection must refuse it instead of guessing.
+    assert whatlang.detect_reliable("hello").is_none()
+    assert whatlang.detect_reliable("").is_none()
+    let detector = whatlang.Detector.with_allowlist(
+        [whatlang.Lang.Ben, whatlang.Lang.Eng])
+    match detector.detect_reliable(
+        "Hello, I want to buy a red shirt. How much does it cost and how long will delivery take?") {
+        .Some(info) => assert info.lang == whatlang.Lang.Eng,
+        .None => assert false,
+    }
+}

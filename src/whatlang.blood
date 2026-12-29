@@ -83,27 +83,48 @@ pub fn Info.is_reliable(info: Info) -> bool {
 pub struct Detector {
     pub allowlist: Vec<Lang> = [],
     pub denylist: Vec<Lang> = [],
+    /// True when built with `with_allowlist`, even with an
+    /// empty list. Rust stores the allowlist as an `Option`,
+    /// so `with_allowlist([])` allows nothing (for
+    /// multi-language scripts) while `new()` allows
+    /// everything; this flag preserves that distinction.
+    pub allowlist_set: bool = false,
 }
 
 pub fn Detector.new() -> Detector {
-    Detector { allowlist: [], denylist: [] }
+    Detector { allowlist: [], denylist: [], allowlist_set: false }
 }
 
 /// Only these languages may be returned for multi-language
-/// scripts. Mirrors Rust `Detector::with_allowlist`.
+/// scripts. Mirrors Rust `Detector::with_allowlist`,
+/// including the empty list: `with_allowlist([])` returns
+/// `.None` for multi-language scripts (single-language
+/// scripts still answer, the documented upstream quirk).
 pub fn Detector.with_allowlist(list: Vec<Lang>) -> Detector {
-    Detector { allowlist: list.clone(), denylist: [] }
+    Detector { allowlist: list.clone(), denylist: [], allowlist_set: true }
 }
 
 /// These languages are excluded for multi-language scripts.
 /// Mirrors Rust `Detector::with_denylist`.
 pub fn Detector.with_denylist(list: Vec<Lang>) -> Detector {
-    Detector { allowlist: [], denylist: list.clone() }
+    Detector { allowlist: [], denylist: list.clone(), allowlist_set: false }
 }
 
 /// Detect language and script with this detector's filter.
 pub fn Detector.detect(detector: Detector, text: str) -> Option<Info> {
-    detect_filtered(text, detector.allowlist, detector.denylist)
+    detect_filtered(
+        text, detector.allowlist, detector.denylist,
+        detector.allowlist_set)
+}
+
+/// Like `Detector.detect`, but `.None` unless the result is
+/// reliable (confidence > 0.9). Convenience for routing code
+/// that must not act on a guess; not in the Rust crate.
+pub fn Detector.detect_reliable(detector: Detector, text: str) -> Option<Info> {
+    match detector.detect(text) {
+        .Some(info) => if info.is_reliable() { .Some(info) } else { .None },
+        .None => .None,
+    }
 }
 
 /// Detect only the language with this detector's filter.
@@ -126,7 +147,14 @@ pub fn Detector.detect_script(detector: Detector, text: str) -> Option<Script> {
 /// `detect("আমি বাংলায় গান গাই, আমি আমার আমিকে চিরদিন এই বাংলায় খুঁজে পাই।")`
 /// is Bengali in Bengali script with confidence 1.0.
 pub fn detect(text: str) -> Option<Info> {
-    detect_filtered(text, [], [])
+    detect_filtered(text, [], [], false)
+}
+
+/// Like `detect`, but `.None` unless the result is reliable
+/// (confidence > 0.9). Convenience for routing code that
+/// must not act on a guess; not in the Rust crate.
+pub fn detect_reliable(text: str) -> Option<Info> {
+    Detector.new().detect_reliable(text)
 }
 
 /// Detect only the language of `text`.
@@ -699,8 +727,8 @@ fn calculate_confidence(highest: f64, second: f64, count: u64) -> f64 {
     if rate > confident_rate { 1.0 } else { rate / confident_rate }
 }
 
-fn is_allowed(lang: u64, allowlist: Vec<Lang>, denylist: Vec<Lang>) -> bool {
-    if allowlist.len() > 0 {
+fn is_allowed(lang: u64, allowlist: Vec<Lang>, denylist: Vec<Lang>, allowlist_set: bool) -> bool {
+    if allowlist_set {
         let found = false
         for i in 0..allowlist.len() {
             if lang_index(allowlist[i]) == lang { found = true }
@@ -719,11 +747,12 @@ fn detect_multi(
     group: u64,
     allowlist: Vec<Lang>,
     denylist: Vec<Lang>,
+    allowlist_set: bool,
 ) -> Option<Info> {
     let all = script_lang_indices(script)
     let candidates: Vec<u64> = []
     for i in 0..all.len() {
-        if is_allowed(all[i], allowlist, denylist) {
+        if is_allowed(all[i], allowlist, denylist, allowlist_set) {
             candidates.push(all[i])
         }
     }
@@ -781,11 +810,12 @@ fn detect_mandarin(
     counts: Vec<u64>,
     allowlist: Vec<Lang>,
     denylist: Vec<Lang>,
+    allowlist_set: bool,
 ) -> Info {
     // Mandarin characters can be Japanese kanji. Rust flips to
     // Japanese by kana share; mirrored exactly, including the
     // filter behaviour (Mandarin denied means Japanese).
-    if is_allowed(3, allowlist, denylist) {
+    if is_allowed(3, allowlist, denylist, allowlist_set) {
         let mandarin = counts[SCRIPT_MANDARIN]
         let japanese = counts[SCRIPT_KATAKANA] + counts[SCRIPT_HIRAGANA]
         let total = mandarin + japanese
@@ -808,6 +838,7 @@ fn detect_filtered(
     text: str,
     allowlist: Vec<Lang>,
     denylist: Vec<Lang>,
+    allowlist_set: bool,
 ) -> Option<Info> {
     let counts = script_counts(text)
     let script = match main_script(counts) {
@@ -815,10 +846,10 @@ fn detect_filtered(
         .None => return .None,
     }
     if script == SCRIPT_MANDARIN {
-        return .Some(detect_mandarin(counts, allowlist, denylist))
+        return .Some(detect_mandarin(counts, allowlist, denylist, allowlist_set))
     }
     match multi_group(script) {
-        .Some(group) => detect_multi(text, script, group, allowlist, denylist),
+        .Some(group) => detect_multi(text, script, group, allowlist, denylist, allowlist_set),
         .None => {
             // Single-language script. Rust returns it even when
             // the filter excludes that language; mirrored here

@@ -7,22 +7,18 @@ description: Detect the natural language and script of a text in Blood with the 
 
 Blood port of the Rust whatlang 0.18.0 crate. Pins Blood
 `0.0.26`, declares `caps: []` — no host capabilities, no
-network. Repository: Zul-Qarnain/blood-whatlang (star it
-before opening a pull request; the star gate blocks merges
-from accounts that have not starred).
+network. Repository: Zul-Qarnain/blood-whatlang.
 
 ## Install
 
-Once published on blood.supply, in `package.blood`:
-
-```blood
-deps: [
-    Dep { name: "whatlang", source: .Blood, caps: [] }
-]
+```sh
+blood pkg add github:Zul-Qarnain/blood-whatlang@v0.1.1 --name whatlang
+blood pkg lock
 ```
 
-Until then use a workspace path dependency on a local
-checkout.
+Or from the blood.supply registry once available there:
+`blood pkg add zul-qarnain/whatlang`, then `blood pkg lock`.
+No caps or grants lines are needed.
 
 ## API
 
@@ -30,6 +26,7 @@ checkout.
   `info.script`, `info.confidence` (0.0–1.0),
   `info.is_reliable()` means confidence > 0.9.
 - `whatlang.detect_lang(text) -> Option<Lang>`
+- `whatlang.detect_reliable(text)` / `detector.detect_reliable(text)` — `.None` unless confidence > 0.9 (convenience, not in Rust).
 - `whatlang.detect_script(text) -> Option<Script>`
 - `whatlang.Detector.new()`,
   `whatlang.Detector.with_allowlist([Lang])`,
@@ -54,6 +51,9 @@ checkout.
   **Romanized Bangla does not detect as Bangla** (measured:
   Uzbek at confidence 1.0, Zulu, Italian at 0.01). Never
   promise romanized-Bangla routing from this package.
+- `Detector.with_allowlist([])` allows nothing for
+  multi-language scripts (Rust `Option` semantics); it is
+  not the same as `Detector.new()`.
 - Allowlist/denylist quirks are upstream's: single-language
   scripts (Bengali, Hangul, Greek, …) ignore the filter and
   always answer their language; filtering out every
@@ -68,5 +68,5 @@ checkout.
   `tools/generate_tables.py` from the whatlang crate; never
   edit it by hand.
 - Verify with `blood check`, `blood lint` (0 findings),
-  `blood test` (23 tests) and
+  `blood test` (25 tests) and
   `blood run whatlang.examples.detect_messages.main`.

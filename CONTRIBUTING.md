@@ -4,14 +4,6 @@ Thanks for helping grow the Blood ecosystem. This package is
 part of the Rust to Blood series: faithful Blood ports of
 well-known Rust crates, one at a time.
 
-## Star first
-
-Please **star this repository before opening a pull
-request**. The star gate blocks merging PRs from accounts
-that have not starred — your PR will sit unmergeable until
-you do. Starring is also how this series measures which
-ports the community actually wants.
-
 ## Ground rules
 
 - **Match the Rust crate.** Behaviour, edge cases and quirks

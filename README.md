@@ -31,7 +31,7 @@ matching to within 5×10⁻⁷.
 ## Install
 
 ```sh
-blood pkg add github:Zul-Qarnain/blood-whatlang@v0.1.0 --name whatlang
+blood pkg add github:Zul-Qarnain/blood-whatlang@v0.1.1 --name whatlang
 blood pkg lock
 ```
 
@@ -99,6 +99,8 @@ blood run whatlang.examples.detect_messages.main
 | Function | Returns | Notes |
 | --- | --- | --- |
 | `whatlang.detect(text)` | `Option<Info>` | Language, script, confidence. |
+| `whatlang.detect_reliable(text)` | `Option<Info>` | `.None` unless confidence > 0.9 (convenience, not in Rust). |
+| `detector.detect_reliable(text)` | `Option<Info>` | Filtered, reliable-only. |
 | `whatlang.detect_lang(text)` | `Option<Lang>` | Language only. |
 | `whatlang.detect_script(text)` | `Option<Script>` | Script only. |
 | `whatlang.Detector.new()` | `Detector` | No filtering. |
@@ -174,6 +176,11 @@ alone; ask, or add your own keyword check first.
   exactly as in Rust. Always check `info.is_reliable()` (or
   your own confidence threshold) before acting, especially
   under a sentence.
+- **Empty allowlist allows nothing.** As in Rust (where the
+  allowlist is an `Option`), `Detector.with_allowlist([])`
+  returns `.None` for multi-language scripts, unlike
+  `Detector.new()`. Single-language scripts still answer
+  (next bullet).
 - **Filtering quirks are upstream's.** A text whose script
   has a single language (Bengali, Hangul, Greek, …) answers
   that language even if you denied it or allowlisted others.
@@ -225,19 +232,20 @@ hand.
 ```sh
 blood check    # type/capability check
 blood lint     # 0 findings
-blood test     # 23 tests
+blood test     # 25 tests
 blood run whatlang.examples.detect_messages.main
 python3 tools/generate_tables.py   # regenerate src/tables.blood
 ```
 
 ## Contributing
 
-Please **star this repository first** — the star gate blocks
-merging pull requests from accounts that have not starred,
-exactly like the rest of this series. Then open your PR:
-English docs and comments, clearly fake example data, the
-full check suite above green, and behaviour matched against
-the Rust crate (say in the PR which Rust vectors you ran).
+Issues and pull requests are welcome. Starring the
+repository is appreciated and helps discovery, but it is
+not required to contribute or merge. Please keep English
+docs and comments, clearly fake example data, the full
+check suite above green, and behaviour matched against the
+Rust crate (say in the PR which Rust vectors you ran). See
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

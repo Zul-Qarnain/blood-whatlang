@@ -81,6 +81,12 @@ pub fn main() {
         .Some(script) => { let _ = dbg("detect_script -> ${script.name()}") },
         .None => { let _ = dbg("detect_script -> none") },
     }
+    match whatlang.detect_reliable("hello") {
+        .Some(info) => {
+            let _ = dbg("detect_reliable hello -> ${info.lang.code()}")
+        },
+        .None => { let _ = dbg("detect_reliable hello -> none (unreliable)") },
+    }
     let _ = dbg("${whatlang.Lang.all().len()} languages, ${whatlang.Script.all().len()} scripts")
     match whatlang.Lang.from_code("ben") {
         .Some(lang) => {
