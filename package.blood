@@ -1,0 +1,7 @@
+/// Language and script identification for Blood: detect the natural language (70 languages) and writing system (25 scripts) of a text, with confidence and reliability, ported from the Rust whatlang crate. Pure Blood, no capabilities.
+Package {
+    name: "whatlang"
+    version: "0.1.0"
+    caps: []
+    toolchain: "0.0.26"
+}

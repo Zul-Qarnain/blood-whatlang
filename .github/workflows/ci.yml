@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: acifani/setup-blood@ad1446db69e23a2badbdf54ec6f10f6fbffbdf04 # v1.0.0
+        with:
+          blood-version: 0.0.26
+      - name: Fetch dependencies
+        run: blood pkg fetch
+      - name: Check
+        run: blood check
+      - name: Lint
+        run: blood lint
+      - name: Test
+        run: blood test
+      - name: Run example
+        run: blood run whatlang.examples.detect_messages.main

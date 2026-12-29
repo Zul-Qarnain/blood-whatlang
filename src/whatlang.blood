@@ -1,0 +1,836 @@
+namespace whatlang
+
+// Natural language and script identification, ported from the
+// Rust `whatlang` crate 0.18.0 (MIT, Copyright (c) Sergey
+// Potapov; a derivative of Franc by Titus Wormer, MIT — see
+// NOTICE). Behaviour mirrors the Rust crate:
+//
+//   1. Count characters per script (25 scripts, exact Unicode
+//      ranges from the crate). The most frequent script wins.
+//   2. Scripts used by one language (Bengali, Greek, Hangul, ...)
+//      answer directly with confidence 1.0. Mandarin is special:
+//      enough Hiragana/Katakana flips the answer to Japanese.
+//   3. Latin, Cyrillic, Arabic, Devanagari and Hebrew combine
+//      two scores like Rust's default Combined method: an
+//      alphabet score (are the text's letters in the language's
+//      alphabet?) and a trigram profile distance (Cavnar &
+//      Trenkle rank-order distance against 300-trigram profiles,
+//      generated into tables.blood by tools/generate_tables.py).
+//      Arabic/Devanagari/Hebrew have no alphabet model in Rust
+//      either; their alphabet score is a constant, as upstream.
+//
+// Rust API mapping:
+//   detect(text) -> Option<Info>          -> detect(text)
+//   detect_lang(text) -> Option<Lang>     -> detect_lang(text)
+//   detect_script(text) -> Option<Script> -> detect_script(text)
+//   Detector::new/with_allowlist/with_denylist
+//                                         -> Detector.new() etc.
+//   info.lang()/script()/confidence()     -> info.lang / .script /
+//                                            .confidence fields
+//   info.is_reliable()                    -> info.is_reliable()
+//   Lang::from_code/code/name/eng_name/all
+//                                         -> Lang.from_code(...) etc.
+//   Script::name/all/langs, FromStr       -> Script.name() etc.,
+//                                            Script.from_name(...)
+// Rust's serde/enum-map/arbitrary feature impls and the dev-only
+// Method/Options API are not ported. Parse failures return
+// `.None` instead of Rust's `ParseError`.
+
+/// A language, following ISO 639-3. Variants and order match the
+/// Rust crate exactly (70 languages, `Epo` first, `Cym` last).
+/// `Lang.Ben` is Bengali (Bangla).
+@derive(Copy, std.Eq, std.Show)
+pub enum Lang {
+    Epo, Eng, Rus, Cmn, Spa, Por, Ita, Ben, Fra, Deu,
+    Ukr, Kat, Ara, Hin, Jpn, Heb, Yid, Pol, Amh, Jav,
+    Kor, Nob, Dan, Swe, Fin, Tur, Nld, Hun, Ces, Ell,
+    Bul, Bel, Mar, Kan, Ron, Slv, Hrv, Srp, Mkd, Lit,
+    Lav, Est, Tam, Vie, Urd, Tha, Guj, Uzb, Pan, Aze,
+    Ind, Tel, Pes, Mal, Ori, Mya, Nep, Sin, Khm, Tuk,
+    Aka, Zul, Sna, Afr, Lat, Slk, Cat, Tgl, Hye, Cym,
+}
+
+/// A writing system. Variants are alphabetical, as in Rust
+/// (25 scripts). `Script.Bengali` is the Bangla script.
+@derive(Copy, std.Eq, std.Show)
+pub enum Script {
+    Arabic, Armenian, Bengali, Cyrillic, Devanagari, Ethiopic,
+    Georgian, Greek, Gujarati, Gurmukhi, Hangul, Hebrew,
+    Hiragana, Kannada, Katakana, Khmer, Latin, Malayalam,
+    Mandarin, Myanmar, Oriya, Sinhala, Tamil, Telugu, Thai,
+}
+
+/// The full outcome of language detection, mirroring Rust's
+/// `Info`. `confidence` is 0.0 to 1.0.
+@derive(Copy, std.Eq, std.Show)
+pub struct Info {
+    pub lang: Lang,
+    pub script: Script,
+    pub confidence: f64,
+}
+
+/// True when confidence is above 0.9, exactly Rust's
+/// `Info::is_reliable` threshold.
+pub fn Info.is_reliable(info: Info) -> bool {
+    info.confidence > 0.9
+}
+
+/// Configurable detector with an allowlist or denylist of
+/// languages, mirroring Rust's `Detector`. Build it with
+/// `Detector.new()`, `Detector.with_allowlist([...])` or
+/// `Detector.with_denylist([...])`.
+@derive(std.Eq, std.Show)
+pub struct Detector {
+    pub allowlist: Vec<Lang> = [],
+    pub denylist: Vec<Lang> = [],
+}
+
+pub fn Detector.new() -> Detector {
+    Detector { allowlist: [], denylist: [] }
+}
+
+/// Only these languages may be returned for multi-language
+/// scripts. Mirrors Rust `Detector::with_allowlist`.
+pub fn Detector.with_allowlist(list: Vec<Lang>) -> Detector {
+    Detector { allowlist: list.clone(), denylist: [] }
+}
+
+/// These languages are excluded for multi-language scripts.
+/// Mirrors Rust `Detector::with_denylist`.
+pub fn Detector.with_denylist(list: Vec<Lang>) -> Detector {
+    Detector { allowlist: [], denylist: list.clone() }
+}
+
+/// Detect language and script with this detector's filter.
+pub fn Detector.detect(detector: Detector, text: str) -> Option<Info> {
+    detect_filtered(text, detector.allowlist, detector.denylist)
+}
+
+/// Detect only the language with this detector's filter.
+pub fn Detector.detect_lang(detector: Detector, text: str) -> Option<Lang> {
+    match detector.detect(text) {
+        .Some(info) => .Some(info.lang),
+        .None => .None,
+    }
+}
+
+/// Detect only the script. The filter does not apply, as in Rust.
+pub fn Detector.detect_script(detector: Detector, text: str) -> Option<Script> {
+    detect_script(text)
+}
+
+/// Detect the language and script of `text`, or `.None` when the
+/// text has no character from any known script (empty, digits
+/// and punctuation only, emoji only, ...).
+///
+/// `detect("আমি বাংলায় গান গাই, আমি আমার আমিকে চিরদিন এই বাংলায় খুঁজে পাই।")`
+/// is Bengali in Bengali script with confidence 1.0.
+pub fn detect(text: str) -> Option<Info> {
+    detect_filtered(text, [], [])
+}
+
+/// Detect only the language of `text`.
+pub fn detect_lang(text: str) -> Option<Lang> {
+    match detect(text) {
+        .Some(info) => .Some(info.lang),
+        .None => .None,
+    }
+}
+
+/// Detect only the script of `text`. Faster than full detection.
+pub fn detect_script(text: str) -> Option<Script> {
+    let counts = script_counts(text)
+    match main_script(counts) {
+        .Some(index) => .Some(script_from_index(index)),
+        .None => .None,
+    }
+}
+
+/// ISO 639-3 code: `Lang.Ben.code()` is `"ben"`.
+pub fn Lang.code(lang: Lang) -> str {
+    LANG_CODES[lang_index(lang)].clone()
+}
+
+/// Language name in the language itself:
+/// `Lang.Ben.name()` is `"বাংলা"`.
+pub fn Lang.name(lang: Lang) -> str {
+    LANG_NAMES[lang_index(lang)].clone()
+}
+
+/// Language name in English: `Lang.Ben.eng_name()` is
+/// `"Bengali"`.
+pub fn Lang.eng_name(lang: Lang) -> str {
+    LANG_ENG_NAMES[lang_index(lang)].clone()
+}
+
+/// Language by ISO 639-3 code, case-insensitive, no trimming —
+/// exactly Rust `Lang::from_code`. Unknown codes are `.None`.
+pub fn Lang.from_code(code: str) -> Option<Lang> {
+    let wanted = lowercase_codepoints(code)
+    for i in 0..70 {
+        if codepoints_equal(wanted, lowercase_codepoints(LANG_CODES[i])) {
+            return .Some(lang_from_index(i))
+        }
+    }
+    .None
+}
+
+/// All 70 languages, in Rust crate order.
+pub fn Lang.all() -> Vec<Lang> {
+    let out: Vec<Lang> = []
+    for i in 0..70 { out.push(lang_from_index(i)) }
+    out
+}
+
+/// Script name: `Script.Bengali.name()` is `"Bengali"`.
+pub fn Script.name(script: Script) -> str {
+    SCRIPT_NAMES[script_index(script)].clone()
+}
+
+/// Script by name, case-insensitive and trimmed, mirroring
+/// Rust's `FromStr for Script`. Unknown names are `.None`.
+pub fn Script.from_name(name: str) -> Option<Script> {
+    let wanted = lowercase_codepoints(name.trim())
+    for i in 0..25 {
+        if codepoints_equal(wanted, lowercase_codepoints(SCRIPT_NAMES[i])) {
+            return .Some(script_from_index(i))
+        }
+    }
+    .None
+}
+
+/// All 25 scripts, alphabetical as in Rust.
+pub fn Script.all() -> Vec<Script> {
+    let out: Vec<Script> = []
+    for i in 0..25 { out.push(script_from_index(i)) }
+    out
+}
+
+/// Languages written in this script, in Rust crate order.
+/// Mandarin lists only `Cmn` here, as upstream, even though
+/// detection can answer Japanese for kana-heavy text.
+pub fn Script.langs(script: Script) -> Vec<Lang> {
+    let indices = script_lang_indices(script_index(script))
+    let out: Vec<Lang> = []
+    for i in 0..indices.len() { out.push(lang_from_index(indices[i])) }
+    out
+}
+
+// ------------------------------------------------------------------
+// Script detection. Ranges are the Rust crate's exact ranges,
+// checked in its counter order (Latin first, Armenian last), so
+// overlapping ranges resolve the same way on first sight.
+// ------------------------------------------------------------------
+
+priv const SCRIPT_LATIN: u64 = 16
+priv const SCRIPT_CYRILLIC: u64 = 3
+priv const SCRIPT_ARABIC: u64 = 0
+priv const SCRIPT_MANDARIN: u64 = 18
+priv const SCRIPT_DEVANAGARI: u64 = 4
+priv const SCRIPT_HEBREW: u64 = 11
+priv const SCRIPT_BENGALI: u64 = 2
+priv const SCRIPT_HIRAGANA: u64 = 12
+priv const SCRIPT_KATAKANA: u64 = 14
+
+// Rust's counter order, for tie-breaking the main script.
+priv const SCRIPT_COUNTER_ORDER: [u64; 25] = [
+    16, 3, 0, 18, 4, 11, 5, 6, 2, 10, 12, 14, 7,
+    13, 22, 24, 8, 9, 23, 17, 20, 19, 21, 15, 1,
+]
+
+// Language indices per multi-language script, in Rust
+// lang_mapping order. This order is also the tie-break order
+// for equal combined scores.
+priv const LATIN_LANG_INDICES: [u64; 37] = [
+    4, 1, 5, 50, 8, 9, 19, 43, 6, 25, 17, 34, 36, 26, 47, 27,
+    49, 28, 61, 23, 60, 62, 63, 24, 65, 67, 59, 22, 21, 66,
+    39, 35, 0, 40, 41, 64, 69,
+]
+priv const CYRILLIC_LANG_INDICES: [u64; 6] = [2, 10, 37, 31, 30, 38]
+priv const ARABIC_LANG_INDICES: [u64; 3] = [12, 44, 52]
+priv const DEVANAGARI_LANG_INDICES: [u64; 3] = [13, 32, 56]
+priv const HEBREW_LANG_INDICES: [u64; 2] = [15, 16]
+
+fn is_stop_char(cp: u64) -> bool {
+    // Space, punctuation and digits: no detection value.
+    cp <= 0x40 || (cp >= 0x5B && cp <= 0x60) || (cp >= 0x7B && cp <= 0x7E)
+}
+
+fn in_range(cp: u64, lo: u64, hi: u64) -> bool {
+    cp >= lo && cp <= hi
+}
+
+fn is_latin(cp: u64) -> bool {
+    in_range(cp, 0x61, 0x7A) || in_range(cp, 0x41, 0x5A)
+        || in_range(cp, 0x80, 0x24F) || in_range(cp, 0x250, 0x2AF)
+        || in_range(cp, 0x1D00, 0x1DBF) || in_range(cp, 0x1E00, 0x1EFF)
+        || in_range(cp, 0x2100, 0x214F) || in_range(cp, 0x2C60, 0x2C7F)
+        || in_range(cp, 0xA720, 0xA7FF) || in_range(cp, 0xAB30, 0xAB6F)
+}
+
+fn is_cyrillic(cp: u64) -> bool {
+    in_range(cp, 0x400, 0x484) || in_range(cp, 0x487, 0x52F)
+        || in_range(cp, 0x2DE0, 0x2DFF) || in_range(cp, 0xA640, 0xA69D)
+        || cp == 0x1D2B || cp == 0x1D78 || cp == 0xA69F
+}
+
+fn is_arabic(cp: u64) -> bool {
+    in_range(cp, 0x600, 0x6FF) || in_range(cp, 0x750, 0x7FF)
+        || in_range(cp, 0x8A0, 0x8FF) || in_range(cp, 0xFB50, 0xFDFF)
+        || in_range(cp, 0xFE70, 0xFEFF) || in_range(cp, 0x10E60, 0x10E7F)
+        || in_range(cp, 0x1EE00, 0x1EEFF)
+}
+
+fn is_mandarin(cp: u64) -> bool {
+    in_range(cp, 0x2E80, 0x2E99) || in_range(cp, 0x2E9B, 0x2EF3)
+        || in_range(cp, 0x2F00, 0x2FD5) || cp == 0x3005 || cp == 0x3007
+        || in_range(cp, 0x3021, 0x3029) || in_range(cp, 0x3038, 0x303B)
+        || in_range(cp, 0x3400, 0x4DB5) || in_range(cp, 0x4E00, 0x9FCC)
+        || in_range(cp, 0xF900, 0xFA6D) || in_range(cp, 0xFA70, 0xFAD9)
+}
+
+fn script_of_char(cp: u64) -> Option<u64> {
+    if is_latin(cp) { return .Some(SCRIPT_LATIN) }
+    if is_cyrillic(cp) { return .Some(SCRIPT_CYRILLIC) }
+    if is_arabic(cp) { return .Some(SCRIPT_ARABIC) }
+    if is_mandarin(cp) { return .Some(SCRIPT_MANDARIN) }
+    if in_range(cp, 0x900, 0x97F) || in_range(cp, 0xA8E0, 0xA8FF)
+        || in_range(cp, 0x1CD0, 0x1CFF) {
+        return .Some(SCRIPT_DEVANAGARI)
+    }
+    if in_range(cp, 0x590, 0x5FF) { return .Some(SCRIPT_HEBREW) }
+    if in_range(cp, 0x1200, 0x139F) || in_range(cp, 0x2D80, 0x2DDF)
+        || in_range(cp, 0xAB00, 0xAB2F) {
+        return .Some(5)
+    }
+    if in_range(cp, 0x10A0, 0x10FF) { return .Some(6) }
+    if in_range(cp, 0x980, 0x9FF) { return .Some(SCRIPT_BENGALI) }
+    if in_range(cp, 0xAC00, 0xD7AF) || in_range(cp, 0x1100, 0x11FF)
+        || in_range(cp, 0x3130, 0x318F) || in_range(cp, 0x3200, 0x32FF)
+        || in_range(cp, 0xA960, 0xA97F) || in_range(cp, 0xD7B0, 0xD7FF)
+        || in_range(cp, 0xFF00, 0xFFEF) {
+        return .Some(10)
+    }
+    if in_range(cp, 0x3040, 0x309F) { return .Some(SCRIPT_HIRAGANA) }
+    if in_range(cp, 0x30A0, 0x30FF) { return .Some(SCRIPT_KATAKANA) }
+    if in_range(cp, 0x370, 0x3FF) { return .Some(7) }
+    if in_range(cp, 0xC80, 0xCFF) { return .Some(13) }
+    if in_range(cp, 0xB80, 0xBFF) { return .Some(22) }
+    if in_range(cp, 0xE00, 0xE7F) { return .Some(24) }
+    if in_range(cp, 0xA80, 0xAFF) { return .Some(8) }
+    if in_range(cp, 0xA00, 0xA7F) { return .Some(9) }
+    if in_range(cp, 0xC00, 0xC7F) { return .Some(23) }
+    if in_range(cp, 0xD00, 0xD7F) { return .Some(17) }
+    if in_range(cp, 0xB00, 0xB7F) { return .Some(20) }
+    if in_range(cp, 0x1000, 0x109F) { return .Some(19) }
+    if in_range(cp, 0xD80, 0xDFF) { return .Some(21) }
+    if in_range(cp, 0x1780, 0x17FF) || in_range(cp, 0x19E0, 0x19FF) {
+        return .Some(15)
+    }
+    if in_range(cp, 0x530, 0x58F) || in_range(cp, 0xFB13, 0xFB17) {
+        return .Some(1)
+    }
+    .None
+}
+
+fn script_counts(text: str) -> Vec<u64> {
+    let counts = Vec.filled<u64>(25, 0)
+    for c in text.chars() {
+        let cp = c.to_u64()
+        if is_stop_char(cp) { continue }
+        match script_of_char(cp) {
+            .Some(index) => counts[index] = counts[index] + 1,
+            .None => {},
+        }
+    }
+    counts
+}
+
+fn main_script(counts: Vec<u64>) -> Option<u64> {
+    let best: u64 = 0
+    let best_count: u64 = 0
+    for i in 0..25 {
+        let index = SCRIPT_COUNTER_ORDER[i]
+        if counts[index] > best_count {
+            best_count = counts[index]
+            best = index
+        }
+    }
+    if best_count > 0 { .Some(best) } else { .None }
+}
+
+fn script_lang_indices(script: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if script == SCRIPT_LATIN {
+        for i in 0..37 { out.push(LATIN_LANG_INDICES[i]) }
+    } else if script == SCRIPT_CYRILLIC {
+        for i in 0..6 { out.push(CYRILLIC_LANG_INDICES[i]) }
+    } else if script == SCRIPT_ARABIC {
+        for i in 0..3 { out.push(ARABIC_LANG_INDICES[i]) }
+    } else if script == SCRIPT_DEVANAGARI {
+        for i in 0..3 { out.push(DEVANAGARI_LANG_INDICES[i]) }
+    } else if script == SCRIPT_HEBREW {
+        for i in 0..2 { out.push(HEBREW_LANG_INDICES[i]) }
+    } else if script == SCRIPT_MANDARIN {
+        out.push(3)
+    } else {
+        match single_lang_index(script) {
+            .Some(index) => out.push(index),
+            .None => {},
+        }
+    }
+    out
+}
+
+// Scripts with exactly one language in the Rust crate.
+// Mandarin is handled separately and returns .None here.
+fn single_lang_index(script: u64) -> Option<u64> {
+    match script {
+        2 => .Some(7),
+        10 => .Some(20),
+        6 => .Some(11),
+        7 => .Some(29),
+        13 => .Some(33),
+        22 => .Some(42),
+        24 => .Some(45),
+        8 => .Some(46),
+        9 => .Some(48),
+        23 => .Some(51),
+        17 => .Some(53),
+        20 => .Some(54),
+        19 => .Some(55),
+        21 => .Some(57),
+        15 => .Some(58),
+        5 => .Some(18),
+        1 => .Some(68),
+        14 => .Some(14),
+        12 => .Some(14),
+        _ => .None,
+    }
+}
+
+fn multi_group(script: u64) -> Option<u64> {
+    if script == SCRIPT_LATIN { return .Some(0) }
+    if script == SCRIPT_CYRILLIC { return .Some(1) }
+    if script == SCRIPT_ARABIC { return .Some(2) }
+    if script == SCRIPT_DEVANAGARI { return .Some(3) }
+    if script == SCRIPT_HEBREW { return .Some(4) }
+    .None
+}
+
+// ------------------------------------------------------------------
+// Lowercasing. Rust uses full Unicode `to_lowercase`; Blood std
+// has no lowercase yet, so this folds the scripts that reach
+// the alphabet/trigram stage (Latin and Cyrillic, plus Greek,
+// Armenian, Georgian and fullwidth for completeness) and
+// expands İ to i + combining dot above, as Rust does. Other
+// scripts pass through unchanged; the multi-language scripts
+// Arabic, Devanagari and Hebrew have no letter case.
+// ------------------------------------------------------------------
+
+fn fold(cp: u64) -> u64 {
+    if cp >= 65 && cp <= 90 { return cp + 32 }
+    if cp == 181 { return 956 }
+    if cp >= 192 && cp <= 214 { return cp + 32 }
+    if cp >= 216 && cp <= 222 { return cp + 32 }
+    if cp == 376 { return 255 }
+    if cp == 383 { return 115 }
+    if cp >= 256 && cp <= 310 && cp % 2 == 0 { return cp + 1 }
+    if cp >= 313 && cp <= 327 && cp % 2 == 1 { return cp + 1 }
+    if cp >= 330 && cp <= 374 && cp % 2 == 0 { return cp + 1 }
+    if cp >= 377 && cp <= 381 && cp % 2 == 1 { return cp + 1 }
+    if cp == 7838 { return 223 }
+    if cp >= 913 && cp <= 929 { return cp + 32 }
+    if cp >= 931 && cp <= 937 { return cp + 32 }
+    if cp == 962 { return 963 }
+    if cp >= 1024 && cp <= 1039 { return cp + 80 }
+    if cp >= 1040 && cp <= 1071 { return cp + 32 }
+    if cp >= 1120 && cp <= 1152 && cp % 2 == 0 { return cp + 1 }
+    if cp >= 1162 && cp <= 1214 && cp % 2 == 0 { return cp + 1 }
+    if cp >= 1329 && cp <= 1366 { return cp + 48 }
+    if cp >= 4256 && cp <= 4293 { return cp + 7264 }
+    if cp == 8490 { return 107 }
+    if cp == 8491 { return 229 }
+    if cp >= 65313 && cp <= 65338 { return cp + 32 }
+    cp
+}
+
+fn lowercase_codepoints(text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in text.chars() {
+        let cp = c.to_u64()
+        if cp == 304 {
+            out.push(105)
+            out.push(775)
+        } else {
+            out.push(fold(cp))
+        }
+    }
+    out
+}
+
+fn codepoints_equal(a: Vec<u64>, b: Vec<u64>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+// ------------------------------------------------------------------
+// Alphabet scores (Latin and Cyrillic only; other multi-language
+// scripts get Rust's constant mock score).
+// ------------------------------------------------------------------
+
+fn alphabet_for(lang: u64) -> str {
+    for i in 0..ALPHABET_LANG_INDEX.len() {
+        if ALPHABET_LANG_INDEX[i] == lang {
+            return ALPHABETS[i].clone()
+        }
+    }
+    ""
+}
+
+// Returns (scores in candidate order, non-stop character count).
+fn alphabet_scores(
+    lower: Vec<u64>,
+    group: u64,
+    candidates: Vec<u64>,
+) -> (Vec<f64>, u64) {
+    let scores: Vec<f64> = []
+    if group >= 2 {
+        // Rust has no alphabet model for Arabic, Devanagari or
+        // Hebrew: every candidate scores 1.0 with count 1.
+        for _i in 0..candidates.len() { scores.push(1.0) }
+        return (scores, 1)
+    }
+    let counts = Map.new<u64, u64>()
+    let total: u64 = 0
+    for i in 0..lower.len() {
+        let cp = lower[i]
+        if is_stop_char(cp) { continue }
+        total = total + 1
+        counts.insert(cp, (counts.lookup(cp) ?? 0) + 1)
+    }
+    if total == 0 {
+        for _i in 0..candidates.len() { scores.push(0.0) }
+        return (scores, 0)
+    }
+    let distinct = counts.keys_view()
+    for c in 0..candidates.len() {
+        let alphabet = Set.new<u64>()
+        for ch in alphabet_for(candidates[c]).chars() {
+            alphabet.insert(ch.to_u64())
+        }
+        let inside: u64 = 0
+        for d in 0..distinct.len() {
+            if alphabet.contains(distinct[d]) {
+                inside = inside + (counts.lookup(distinct[d]) ?? 0)
+            }
+        }
+        let raw = if 2 * inside > total { 2 * inside - total } else { 0 }
+        scores.push(raw.to_f64() / total.to_f64())
+    }
+    (scores, total)
+}
+
+// ------------------------------------------------------------------
+// Trigram scores: Cavnar & Trenkle rank-order distance.
+// ------------------------------------------------------------------
+
+fn trigram_key(a: u64, b: u64, c: u64) -> u64 {
+    (a << 42) | (b << 21) | c
+}
+
+// Sort (key, count) entries by count descending, then key
+// descending — Rust sorts (count, trigram) tuples descending,
+// and packed keys order like trigram tuples. Iterative merge
+// sort, so long texts stay fast.
+fn sort_trigram_entries(move entries: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    let n = entries.len()
+    if n < 2 { return entries }
+    let src = entries
+    let dst = Vec.filled<(u64, u64)>(n, (0, 0))
+    let width: u64 = 1
+    while width < n {
+        let start: u64 = 0
+        while start < n {
+            let mid = if start + width < n { start + width } else { n }
+            let end = if start + 2 * width < n { start + 2 * width } else { n }
+            let i = start
+            let j = mid
+            let k = start
+            while k < end {
+                let take_left = if i >= mid {
+                    false
+                } else if j >= end {
+                    true
+                } else if src[i].1 != src[j].1 {
+                    src[i].1 > src[j].1
+                } else {
+                    src[i].0 > src[j].0
+                }
+                if take_left {
+                    dst[k] = src[i]
+                    i = i + 1
+                } else {
+                    dst[k] = src[j]
+                    j = j + 1
+                }
+                k = k + 1
+            }
+            start = start + 2 * width
+        }
+        for i in 0..n { src[i] = dst[i] }
+        width = width * 2
+    }
+    src
+}
+
+fn text_trigram_positions(lower: Vec<u64>) -> (Map<u64, u64>, u64) {
+    let counts = Map.new<u64, u64>()
+    if lower.len() > 0 {
+        let c1: u64 = 32
+        let c2 = if is_stop_char(lower[0]) { 32 } else { lower[0] }
+        for i in 1..=lower.len() {
+            let raw = if i < lower.len() { lower[i] } else { 32 }
+            let c3 = if is_stop_char(raw) { 32 } else { raw }
+            if !(c2 == 32 && (c1 == 32 || c3 == 32)) {
+                let key = trigram_key(c1, c2, c3)
+                counts.insert(key, (counts.lookup(key) ?? 0) + 1)
+            }
+            c1 = c2
+            c2 = c3
+        }
+    }
+    let keys = counts.keys_view()
+    let entries: Vec<(u64, u64)> = []
+    for i in 0..keys.len() {
+        entries.push((keys[i], counts.lookup(keys[i]) ?? 0))
+    }
+    let sorted = sort_trigram_entries(move entries)
+    let positions = Map.new<u64, u64>()
+    let limit = if sorted.len() < 600 { sorted.len() } else { 600 }
+    for i in 0..limit {
+        positions.insert(sorted[i].0, i)
+    }
+    (positions, sorted.len())
+}
+
+fn profile_index(group: u64, lang: u64) -> u64 {
+    for i in 0..PROFILE_LANG_INDEX.len() {
+        if PROFILE_GROUP[i] == group && PROFILE_LANG_INDEX[i] == lang {
+            return i
+        }
+    }
+    0
+}
+
+fn trigram_distance(
+    profile: u64,
+    positions: Map<u64, u64>,
+    unique: u64,
+) -> u64 {
+    let total: i64 = 0
+    let key: u64 = 0
+    let part: u64 = 0
+    let rank: u64 = 0
+    for chunk in 0..10 {
+        for c in PROFILE_CHUNKS[profile * 10 + chunk].chars() {
+            key = (key << 21) | c.to_u64()
+            part = part + 1
+            if part == 3 {
+                match positions.lookup(key) {
+                    .Some(pos) => {
+                        let diff = pos.to_i64() - rank.to_i64()
+                        total = total + if diff < 0 { 0 - diff } else { diff }
+                    },
+                    .None => total = total + 300,
+                }
+                key = 0
+                part = 0
+                rank = rank + 1
+            }
+        }
+    }
+    if unique < 300 {
+        total = total - ((300 - unique) * 300).to_i64()
+    }
+    if total < 0 { return 0 }
+    if total > 90000 { return 90000 }
+    total.to_u64()
+}
+
+// Returns (scores in candidate order, unique trigram count).
+fn trigram_scores(
+    lower: Vec<u64>,
+    group: u64,
+    candidates: Vec<u64>,
+) -> (Vec<f64>, u64) {
+    let (positions, unique) = text_trigram_positions(lower)
+    let scores: Vec<f64> = []
+    let max_distance = unique * 300
+    for c in 0..candidates.len() {
+        if max_distance == 0 {
+            scores.push(0.0)
+        } else {
+            let distance = trigram_distance(
+                profile_index(group, candidates[c]), positions, unique)
+            let similarity = if max_distance > distance {
+                max_distance - distance
+            } else {
+                0
+            }
+            scores.push(similarity.to_f64() / max_distance.to_f64())
+        }
+    }
+    (scores, unique)
+}
+
+// ------------------------------------------------------------------
+// Combined detection, mirroring Rust's default method.
+// ------------------------------------------------------------------
+
+fn calculate_confidence(highest: f64, second: f64, count: u64) -> f64 {
+    if highest == 0.0 { return 0.0 }
+    if second == 0.0 { return highest }
+    let confident_rate = 3.0 / count.to_f64() + 0.015
+    let rate = (highest - second) / second
+    if rate > confident_rate { 1.0 } else { rate / confident_rate }
+}
+
+fn is_allowed(lang: u64, allowlist: Vec<Lang>, denylist: Vec<Lang>) -> bool {
+    if allowlist.len() > 0 {
+        let found = false
+        for i in 0..allowlist.len() {
+            if lang_index(allowlist[i]) == lang { found = true }
+        }
+        if !found { return false }
+    }
+    for i in 0..denylist.len() {
+        if lang_index(denylist[i]) == lang { return false }
+    }
+    true
+}
+
+fn detect_multi(
+    text: str,
+    script: u64,
+    group: u64,
+    allowlist: Vec<Lang>,
+    denylist: Vec<Lang>,
+) -> Option<Info> {
+    let all = script_lang_indices(script)
+    let candidates: Vec<u64> = []
+    for i in 0..all.len() {
+        if is_allowed(all[i], allowlist, denylist) {
+            candidates.push(all[i])
+        }
+    }
+    if candidates.len() == 0 { return .None }
+
+    let lower = lowercase_codepoints(text)
+    let (alpha, alpha_count) = alphabet_scores(lower, group, candidates)
+    let (tri, unique) = trigram_scores(lower, group, candidates)
+
+    // Longer text trusts trigrams more: alphabet weight falls
+    // from 2/3 at 0 characters to 1/3 at 100+, as in Rust.
+    let raw_weight = 0.0 - alpha_count.to_f64() / 300.0 + 2.0 / 3.0
+    let alpha_weight = if raw_weight < 1.0 / 3.0 {
+        1.0 / 3.0
+    } else if raw_weight > 2.0 / 3.0 {
+        2.0 / 3.0
+    } else {
+        raw_weight
+    }
+    let tri_weight = 1.0 - alpha_weight
+
+    let combined: Vec<(u64, f64)> = []
+    for i in 0..candidates.len() {
+        combined.push((
+            candidates[i],
+            alpha[i] * alpha_weight + tri[i] * tri_weight,
+        ))
+    }
+    // Stable insertion sort, best score first. Equal scores
+    // keep Rust lang_mapping order (Rust's unstable sort leaves
+    // exact ties unspecified).
+    for i in 1..combined.len() {
+        let item = combined[i]
+        let j = i
+        while j > 0 && combined[j - 1].1 < item.1 {
+            combined[j] = combined[j - 1]
+            j = j - 1
+        }
+        combined[j] = item
+    }
+
+    let confidence = if combined.len() == 1 {
+        1.0
+    } else {
+        calculate_confidence(combined[0].1, combined[1].1, unique)
+    }
+    .Some(Info {
+        lang: lang_from_index(combined[0].0),
+        script: script_from_index(script),
+        confidence: confidence,
+    })
+}
+
+fn detect_mandarin(
+    counts: Vec<u64>,
+    allowlist: Vec<Lang>,
+    denylist: Vec<Lang>,
+) -> Info {
+    // Mandarin characters can be Japanese kanji. Rust flips to
+    // Japanese by kana share; mirrored exactly, including the
+    // filter behaviour (Mandarin denied means Japanese).
+    if is_allowed(3, allowlist, denylist) {
+        let mandarin = counts[SCRIPT_MANDARIN]
+        let japanese = counts[SCRIPT_KATAKANA] + counts[SCRIPT_HIRAGANA]
+        let total = mandarin + japanese
+        let pct = japanese.to_f64() / total.to_f64()
+        if pct > 0.2 {
+            return Info { lang: Lang.Jpn, script: Script.Mandarin, confidence: 1.0 }
+        }
+        if pct > 0.05 {
+            return Info { lang: Lang.Jpn, script: Script.Mandarin, confidence: 0.5 }
+        }
+        if pct > 0.02 {
+            return Info { lang: Lang.Cmn, script: Script.Mandarin, confidence: 0.5 }
+        }
+        return Info { lang: Lang.Cmn, script: Script.Mandarin, confidence: 1.0 }
+    }
+    Info { lang: Lang.Jpn, script: Script.Mandarin, confidence: 1.0 }
+}
+
+fn detect_filtered(
+    text: str,
+    allowlist: Vec<Lang>,
+    denylist: Vec<Lang>,
+) -> Option<Info> {
+    let counts = script_counts(text)
+    let script = match main_script(counts) {
+        .Some(index) => index,
+        .None => return .None,
+    }
+    if script == SCRIPT_MANDARIN {
+        return .Some(detect_mandarin(counts, allowlist, denylist))
+    }
+    match multi_group(script) {
+        .Some(group) => detect_multi(text, script, group, allowlist, denylist),
+        .None => {
+            // Single-language script. Rust returns it even when
+            // the filter excludes that language; mirrored here
+            // and documented in README.
+            match single_lang_index(script) {
+                .Some(lang) => .Some(Info {
+                    lang: lang_from_index(lang),
+                    script: script_from_index(script),
+                    confidence: 1.0,
+                }),
+                .None => .None,
+            }
+        },
+    }
+}

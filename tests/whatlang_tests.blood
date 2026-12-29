@@ -1,0 +1,468 @@
+namespace whatlang.tests
+
+// Test vectors ported from the Rust whatlang 0.18.0 test suite
+// and documentation examples (MIT, see README attribution),
+// plus Bangla, romanized Bangla, short-text and metadata cases
+// of our own. Expected values were cross-checked against the
+// Rust crate on a 109-text corpus: language, script and
+// reliability agreed on every text.
+
+fn expect(text: str, lang: whatlang.Lang, script: whatlang.Script) {
+    match whatlang.detect(text) {
+        .Some(info) => {
+            assert info.lang == lang
+            assert info.script == script
+            assert info.confidence >= 0.0 && info.confidence <= 1.0
+        },
+        .None => assert false,
+    }
+}
+
+fn expect_none(text: str) {
+    assert whatlang.detect(text).is_none()
+    assert whatlang.detect_lang(text).is_none()
+    assert whatlang.detect_script(text).is_none()
+}
+
+fn near(got: f64, want: f64) -> bool {
+    let diff = got - want
+    if diff < 0.0 { diff > -0.001 } else { diff < 0.001 }
+}
+
+test "rust documentation example esperanto" {
+    let text = "Ĉu vi ne volas eklerni Esperanton? Bonvolu! Estas unu de la plej bonaj aferoj!"
+    match whatlang.detect(text) {
+        .Some(info) => {
+            assert info.lang == whatlang.Lang.Epo
+            assert info.script == whatlang.Script.Latin
+            assert info.confidence == 1.0
+            assert info.is_reliable()
+        },
+        .None => assert false,
+    }
+}
+
+test "rust crate vectors" {
+    expect(
+        "Además de todo lo anteriormente dicho, también encontramos...",
+        whatlang.Lang.Spa, whatlang.Script.Latin)
+    assert whatlang.detect_lang("Та нічого, все нормально. А в тебе як?")
+        == .Some(whatlang.Lang.Ukr)
+    expect(
+        "Die Ordnung muss für immer in diesem Codebase bleiben",
+        whatlang.Lang.Deu, whatlang.Script.Latin)
+    assert whatlang.detect_lang("There is no reason not to learn Esperanto.")
+        == .Some(whatlang.Lang.Eng)
+    expect(
+        "Ĉiuj redaktantoj de Esperanta Vikipedio estas volontuloj. Ili partoprenas en la kunlaborema komunumo, sen estro, kie la anoj kunordigas siajn strebojn kadre de temaj projektoj kaj pluraj diskutejoj.",
+        whatlang.Lang.Epo, whatlang.Script.Latin)
+}
+
+test "bangla is bengali in bengali script" {
+    let text = "আমি বাংলায় গান গাই, আমি আমার আমিকে চিরদিন এই বাংলায় খুঁজে পাই। ঢাকা বাংলাদেশের রাজধানী এবং সবচেয়ে বড় শহর।"
+    match whatlang.detect(text) {
+        .Some(info) => {
+            assert info.lang == whatlang.Lang.Ben
+            assert info.script == whatlang.Script.Bengali
+            assert info.confidence == 1.0
+            assert info.is_reliable()
+        },
+        .None => assert false,
+    }
+    expect(
+        "আজ সকালে আমি বাজারে গিয়ে তাজা মাছ আর সবজি কিনেছি। তারপর বাড়ি ফিরে মায়ের হাতের রান্না খেয়েছি।",
+        whatlang.Lang.Ben, whatlang.Script.Bengali)
+    // Even one Bangla word is enough: Bengali script maps to
+    // exactly one language, like every single-language script.
+    expect("ঢাকা", whatlang.Lang.Ben, whatlang.Script.Bengali)
+    assert whatlang.detect_script("বাংলা ভাষা")
+        == .Some(whatlang.Script.Bengali)
+}
+
+test "romanized bangla is not detected as bangla" {
+    // Honest upstream behaviour: Bangla written in Latin letters
+    // has no Bengali script to key on, and whatlang has no
+    // romanized-Bangla profile. It answers some other Latin
+    // language, sometimes confidently. Do not route on this.
+    match whatlang.detect(
+        "ami tomake bhalobashi, tumi kemon acho? ami ajke bazare giye mach ar shobji kinechi, tarpor bashay fire ma er hater ranna kheyechi.") {
+        .Some(info) => {
+            assert info.lang == whatlang.Lang.Uzb
+            assert info.script == whatlang.Script.Latin
+            assert info.is_reliable()
+        },
+        .None => assert false,
+    }
+    match whatlang.detect(
+        "ami kalke shokale ghum theke uthe nasta kore office e jabo, tumi ki amar shathe jabe naki bashay thakbe?") {
+        .Some(info) => {
+            assert info.lang == whatlang.Lang.Zul
+            assert !info.is_reliable()
+        },
+        .None => assert false,
+    }
+}
+
+test "major languages" {
+    expect(
+        "The quick brown fox jumps over the lazy dog near the river bank while the children are playing in the garden.",
+        whatlang.Lang.Eng, whatlang.Script.Latin)
+    expect(
+        "भारत एक विशाल देश है जहाँ अनेक भाषाएँ बोली जाती हैं और लोग विभिन्न संस्कृतियों का सम्मान करते हैं।",
+        whatlang.Lang.Hin, whatlang.Script.Devanagari)
+    expect(
+        "اللغة العربية لغة غنية بالمفردات والتاريخ، ويتحدث بها ملايين الناس في العديد من البلدان حول العالم.",
+        whatlang.Lang.Ara, whatlang.Script.Arabic)
+    expect(
+        "El zorro marrón rápido salta sobre el perro perezoso mientras los niños juegan en el jardín de la casa.",
+        whatlang.Lang.Spa, whatlang.Script.Latin)
+    expect(
+        "Le renard brun rapide saute par-dessus le chien paresseux pendant que les enfants jouent dans le jardin.",
+        whatlang.Lang.Fra, whatlang.Script.Latin)
+    expect(
+        "Der schnelle braune Fuchs springt über den faulen Hund, während die Kinder im Garten spielen und lachen.",
+        whatlang.Lang.Deu, whatlang.Script.Latin)
+    expect(
+        "Быстрая коричневая лиса прыгает через ленивую собаку, пока дети играют в саду возле дома.",
+        whatlang.Lang.Rus, whatlang.Script.Cyrillic)
+    expect(
+        "学习一门新的语言需要耐心和练习，每天坚持阅读和写作，你会慢慢发现自己的进步越来越明显。",
+        whatlang.Lang.Cmn, whatlang.Script.Mandarin)
+    expect(
+        "新しい言語を学ぶには忍耐と練習が必要です。毎日少しずつ勉強すれば、必ず上達します。",
+        whatlang.Lang.Jpn, whatlang.Script.Hiragana)
+    // Kanji-heavy Japanese: Mandarin is the main script, but
+    // the kana share flips the language to Japanese.
+    expect("東京大学学生です", whatlang.Lang.Jpn, whatlang.Script.Mandarin)
+    expect(
+        "ひらがなとカタカナは日本語の文字です。子供たちは学校で読み書きを習います。",
+        whatlang.Lang.Jpn, whatlang.Script.Hiragana)
+}
+
+test "more multi language scripts" {
+    expect(
+        "نئی زبان سیکھنے کے لیے صبر اور روزانہ مشق کی ضرورت ہوتی ہے، لیکن اس کے نتائج بہت تسلی بخش ہوتے ہیں۔",
+        whatlang.Lang.Urd, whatlang.Script.Arabic)
+    expect(
+        "یادگیری یک زبان جدید به صبر و تمرین روزانه نیاز دارد، اما نتایج آن بسیار رضایت‌بخش است۔",
+        whatlang.Lang.Pes, whatlang.Script.Arabic)
+    expect(
+        "नवीन भाषा शिकण्यासाठी संयम आणि दररोजचा सराव आवश्यक आहे, परंतु त्याचे परिणाम खूप समाधानकारक असतात.",
+        whatlang.Lang.Mar, whatlang.Script.Devanagari)
+    expect(
+        "नयाँ भाषा सिक्न धैर्य र दैनिक अभ्यास चाहिन्छ, तर यसको परिणाम धेरै सन्तोषजनक हुन्छ।",
+        whatlang.Lang.Nep, whatlang.Script.Devanagari)
+    expect(
+        "לימוד שפה חדשה דורש סבלנות ותרגול יומיומי, אבל התוצאות מספקות מאוד ומשתלמות בהחלט.",
+        whatlang.Lang.Heb, whatlang.Script.Hebrew)
+    expect(
+        "Изучаването на нов език изисква търпение и ежедневна практика, но резултатите са много удовлетворяващи.",
+        whatlang.Lang.Bul, whatlang.Script.Cyrillic)
+    expect(
+        "O aprendizado de uma nova língua exige paciência e prática diária, mas os resultados valem muito a pena.",
+        whatlang.Lang.Por, whatlang.Script.Latin)
+    expect(
+        "Yeni bir dil öğrenmek sabır ve günlük pratik gerektirir, ancak sonuçları gerçekten çok tatmin edicidir.",
+        whatlang.Lang.Tur, whatlang.Script.Latin)
+}
+
+test "single language scripts" {
+    expect(
+        "Η εκμάθηση μιας νέας γλώσσας απαιτεί υπομονή και καθημερινή εξάσκηση, αλλά τα αποτελέσματα είναι πολύ ικανοποιητικά.",
+        whatlang.Lang.Ell, whatlang.Script.Greek)
+    expect(
+        "ახალი ენის სწავლა მოთმინებასა და ყოველდღიურ ვარჯიშს მოითხოვს, მაგრამ შედეგები ძალიან დამაკმაყოფილებელია.",
+        whatlang.Lang.Kat, whatlang.Script.Georgian)
+    expect(
+        "새로운 언어를 배우는 것은 인내와 매일의 연습이 필요하지만 그 결과는 매우 만족스럽습니다.",
+        whatlang.Lang.Kor, whatlang.Script.Hangul)
+    expect(
+        "การเรียนรู้ภาษาใหม่ต้องใช้ความอดทนและการฝึกฝนทุกวัน แต่ผลลัพธ์ที่ได้นั้นน่าพอใจมาก",
+        whatlang.Lang.Tha, whatlang.Script.Thai)
+    expect(
+        "புதிய மொழியைக் கற்றுக்கொள்வதற்கு பொறுமையும் தினசரி பயிற்சியும் தேவை, ஆனால் அதன் முடிவுகள் மிகவும் திருப்திகரமாக இருக்கும்.",
+        whatlang.Lang.Tam, whatlang.Script.Tamil)
+    expect(
+        "አዲስ ቋንቋ መማር ትዕግሥት እና ዕለታዊ ልምምድ ይጠይቃል፣ ነገር ግን ውጤቱ በጣም አርኪ ነው።",
+        whatlang.Lang.Amh, whatlang.Script.Ethiopic)
+    expect(
+        "Նոր լեզու սովորելը համբերություն և ամենօրյա վարժանք է պահանջում, բայց արդյունքները շատ բավարար են։",
+        whatlang.Lang.Hye, whatlang.Script.Armenian)
+}
+
+test "script detection vectors" {
+    assert whatlang.detect_script("1234567890-,;!").is_none()
+    assert whatlang.detect_script("Hello!")
+        == .Some(whatlang.Script.Latin)
+    assert whatlang.detect_script("Привет всем!")
+        == .Some(whatlang.Script.Cyrillic)
+    assert whatlang.detect_script("ქართული ენა მსოფლიო ")
+        == .Some(whatlang.Script.Georgian)
+    assert whatlang.detect_script("県見夜上温国阪題富販")
+        == .Some(whatlang.Script.Mandarin)
+    assert whatlang.detect_script(" ككل حوالي 1.6، ومعظم الناس ")
+        == .Some(whatlang.Script.Arabic)
+    assert whatlang.detect_script(
+        "हिमालयी वन चिड़िया (जूथेरा सालिमअली) चिड़िया की एक प्रजाति है")
+        == .Some(whatlang.Script.Devanagari)
+    assert whatlang.detect_script("היסטוריה והתפתחות של האלפבית העברי")
+        == .Some(whatlang.Script.Hebrew)
+    assert whatlang.detect_script("የኢትዮጵያ ፌዴራላዊ ዴሞክራሲያዊሪፐብሊክ")
+        == .Some(whatlang.Script.Ethiopic)
+    assert whatlang.detect_script("Кириллица")
+        == .Some(whatlang.Script.Cyrillic)
+}
+
+test "mixed scripts follow the majority" {
+    assert whatlang.detect_script(
+        "Привет! Текст на русском with some English.")
+        == .Some(whatlang.Script.Cyrillic)
+    assert whatlang.detect_script("Russian word любовь means love.")
+        == .Some(whatlang.Script.Latin)
+    expect(
+        "আমি আজকে অফিসে যাবো না, বাড়িতে বসে কাজ করবো। You can send me the file by email please.",
+        whatlang.Lang.Ben, whatlang.Script.Bengali)
+    expect(
+        "Russian word любовь means love in English and many people know this word.",
+        whatlang.Lang.Eng, whatlang.Script.Latin)
+}
+
+test "empty and symbol only text is none" {
+    expect_none("")
+    expect_none("1234567890 -,;!")
+    expect_none("🙂🙃🙂🙃")
+    expect_none("   ")
+    expect_none("?!...")
+}
+
+test "very short text is unreliable" {
+    // Exact Rust answers, all with low confidence: short text
+    // is where trigram detection is weakest. Check
+    // is_reliable() before acting on a result.
+    match whatlang.detect("a") {
+        .Some(info) => {
+            assert info.lang == whatlang.Lang.Hun
+            assert near(info.confidence, 0.0)
+            assert !info.is_reliable()
+        },
+        .None => assert false,
+    }
+    match whatlang.detect("hi") {
+        .Some(info) => {
+            assert info.lang == whatlang.Lang.Zul
+            assert !info.is_reliable()
+        },
+        .None => assert false,
+    }
+    match whatlang.detect("hello") {
+        .Some(info) => {
+            assert info.lang == whatlang.Lang.Dan
+            assert !info.is_reliable()
+        },
+        .None => assert false,
+    }
+    match whatlang.detect("Thank you very much") {
+        .Some(info) => {
+            assert info.lang == whatlang.Lang.Eng
+            assert !info.is_reliable()
+        },
+        .None => assert false,
+    }
+}
+
+test "uppercase text still detects" {
+    expect(
+        "HELLO WORLD THIS IS A SIMPLE ENGLISH SENTENCE ABOUT LEARNING LANGUAGES AND TRAVELLING AROUND THE WORLD WITH FRIENDS",
+        whatlang.Lang.Eng, whatlang.Script.Latin)
+    expect(
+        "DIE ORDNUNG MUSS FÜR IMMER IN DIESEM CODEBASE BLEIBEN UND ALLE ENTWICKLER MÜSSEN DIE REGELN BEACHTEN",
+        whatlang.Lang.Deu, whatlang.Script.Latin)
+    expect(
+        "İSTANBUL TÜRKİYE'NİN EN BÜYÜK ŞEHRİDİR VE HER YIL MİLYONLARCA TURİST BU GÜZEL ŞEHRİ ZİYARET EDER",
+        whatlang.Lang.Tur, whatlang.Script.Latin)
+    expect(
+        "ПРИВЕТ ВСЕМ! МЫ ХОТИМ ВИДЕТЬ ДАЛЬШЕ, ЧЕМ ОКНА ДОМА НАПРОТИВ, И МЕЧТАЕМ О ПУТЕШЕСТВИЯХ ПО ВСЕМУ МИРУ.",
+        whatlang.Lang.Rus, whatlang.Script.Cyrillic)
+}
+
+test "allowlist and denylist" {
+    let allow = whatlang.Detector.with_allowlist(
+        [whatlang.Lang.Eng, whatlang.Lang.Rus])
+    assert allow.detect_lang("There is no reason not to learn Esperanto.")
+        == .Some(whatlang.Lang.Eng)
+    assert allow.detect_lang("That is not Russian")
+        == .Some(whatlang.Lang.Eng)
+
+    let deny = whatlang.Detector.with_denylist(
+        [whatlang.Lang.Eng, whatlang.Lang.Ita])
+    assert deny.detect_lang(
+        "Jen la trinkejo fermitis, ni iras tra mallumo kaj pluvo.")
+        == .Some(whatlang.Lang.Epo)
+
+    let only = whatlang.Detector.with_allowlist(
+        [whatlang.Lang.Epo, whatlang.Lang.Ukr])
+    assert only.detect_lang("Mi ne scias!")
+        == .Some(whatlang.Lang.Epo)
+}
+
+test "denylist changes the begging pardon quirk" {
+    // Rust's own test: unfiltered, this short English phrase is
+    // Tagalog. Deny the close Latin languages and English wins.
+    assert whatlang.detect_lang("I am begging pardon")
+        == .Some(whatlang.Lang.Tgl)
+    let detector = whatlang.Detector.with_denylist([
+        whatlang.Lang.Jav, whatlang.Lang.Nld, whatlang.Lang.Uzb,
+        whatlang.Lang.Swe, whatlang.Lang.Nob, whatlang.Lang.Tgl,
+        whatlang.Lang.Cym,
+    ])
+    assert detector.detect_lang("I am begging pardon")
+        == .Some(whatlang.Lang.Eng)
+}
+
+test "filtering out every candidate is none" {
+    let hebrew = whatlang.Detector.with_denylist(
+        [whatlang.Lang.Heb, whatlang.Lang.Yid])
+    assert hebrew.detect("האקדמיה ללשון העברית").is_none()
+
+    let cyrillic = whatlang.Detector.with_denylist(
+        whatlang.Script.Cyrillic.langs())
+    assert cyrillic.detect(
+        "Мы хотим видеть дальше, чем окна дома напротив").is_none()
+
+    let latin = whatlang.Detector.with_denylist(
+        whatlang.Script.Latin.langs())
+    assert latin.detect("Mit dem Wissen wächst der Zweifel").is_none()
+}
+
+test "single language scripts ignore the filter" {
+    // Upstream quirk, mirrored on purpose: a Bengali-script
+    // text answers Bengali even when Bengali is denied or only
+    // English is allowed. Multi-language scripts and Mandarin
+    // do respect the filter.
+    let deny_ben = whatlang.Detector.with_denylist([whatlang.Lang.Ben])
+    assert deny_ben.detect_lang("আমি বাংলায় গান গাই এবং ঢাকায় থাকি।")
+        == .Some(whatlang.Lang.Ben)
+    let only_eng = whatlang.Detector.with_allowlist([whatlang.Lang.Eng])
+    assert only_eng.detect_lang("আমি বাংলায় গান গাই এবং ঢাকায় থাকি।")
+        == .Some(whatlang.Lang.Ben)
+}
+
+test "mandarin japanese filter behaviour" {
+    let only_jpn = whatlang.Detector.with_allowlist([whatlang.Lang.Jpn])
+    assert only_jpn.detect_lang("水") == .Some(whatlang.Lang.Jpn)
+    let only_cmn = whatlang.Detector.with_allowlist([whatlang.Lang.Cmn])
+    assert only_cmn.detect_lang("水") == .Some(whatlang.Lang.Cmn)
+    let deny_jpn = whatlang.Detector.with_denylist([whatlang.Lang.Jpn])
+    assert deny_jpn.detect_lang("水") == .Some(whatlang.Lang.Cmn)
+    let deny_cmn = whatlang.Detector.with_denylist([whatlang.Lang.Cmn])
+    assert deny_cmn.detect_lang("水") == .Some(whatlang.Lang.Jpn)
+    assert whatlang.detect_lang("水") == .Some(whatlang.Lang.Cmn)
+}
+
+test "detector basics" {
+    let detector = whatlang.Detector.new()
+    assert detector.detect_script("Кириллица")
+        == .Some(whatlang.Script.Cyrillic)
+    let text = "Ĉiuj redaktantoj de Esperanta Vikipedio estas volontuloj. Ili partoprenas en la kunlaborema komunumo, sen estro, kie la anoj kunordigas siajn strebojn kadre de temaj projektoj kaj pluraj diskutejoj."
+    assert detector.detect_lang(text) == .Some(whatlang.Lang.Epo)
+    match detector.detect(text) {
+        .Some(info) => {
+            assert info.lang == whatlang.Lang.Epo
+            assert info.script == whatlang.Script.Latin
+        },
+        .None => assert false,
+    }
+}
+
+test "reliability threshold" {
+    let low = whatlang.Info {
+        lang: whatlang.Lang.Ell,
+        script: whatlang.Script.Greek,
+        confidence: 0.0,
+    }
+    assert !low.is_reliable()
+    let edge = whatlang.Info {
+        lang: whatlang.Lang.Ell,
+        script: whatlang.Script.Greek,
+        confidence: 0.9,
+    }
+    assert !edge.is_reliable()
+    let high = whatlang.Info {
+        lang: whatlang.Lang.Ell,
+        script: whatlang.Script.Greek,
+        confidence: 1.0,
+    }
+    assert high.is_reliable()
+}
+
+test "lang metadata" {
+    assert whatlang.Lang.all().len() == 70
+    assert whatlang.Lang.from_code("rus") == .Some(whatlang.Lang.Rus)
+    assert whatlang.Lang.from_code("ukr") == .Some(whatlang.Lang.Ukr)
+    assert whatlang.Lang.from_code("ENG") == .Some(whatlang.Lang.Eng)
+    assert whatlang.Lang.from_code("ben") == .Some(whatlang.Lang.Ben)
+    assert whatlang.Lang.from_code("oops").is_none()
+    assert whatlang.Lang.Spa.code() == "spa"
+    assert whatlang.Lang.Ben.code() == "ben"
+    assert whatlang.Lang.Rus.name() == "Русский"
+    assert whatlang.Lang.Spa.name() == "Español"
+    assert whatlang.Lang.Epo.name() == "Esperanto"
+    assert whatlang.Lang.Ben.name() == "বাংলা"
+    assert whatlang.Lang.Spa.eng_name() == "Spanish"
+    assert whatlang.Lang.Epo.eng_name() == "Esperanto"
+    assert whatlang.Lang.Rus.eng_name() == "Russian"
+    assert whatlang.Lang.Ben.eng_name() == "Bengali"
+    assert whatlang.Lang.Deu.eng_name() == "German"
+}
+
+test "lang code roundtrip for all" {
+    let all = whatlang.Lang.all()
+    for i in 0..all.len() {
+        assert whatlang.Lang.from_code(all[i].code()) == .Some(all[i])
+        assert all[i].code().len() == 3
+    }
+}
+
+test "script metadata" {
+    assert whatlang.Script.all().len() == 25
+    assert whatlang.Script.Cyrillic.name() == "Cyrillic"
+    assert whatlang.Script.Katakana.name() == "Katakana"
+    assert whatlang.Script.Bengali.name() == "Bengali"
+    assert whatlang.Script.from_name("Bengali")
+        == .Some(whatlang.Script.Bengali)
+    assert whatlang.Script.from_name(" bengali ")
+        == .Some(whatlang.Script.Bengali)
+    assert whatlang.Script.from_name("BENGALI")
+        == .Some(whatlang.Script.Bengali)
+    assert whatlang.Script.from_name("foobar").is_none()
+    let hebrew = whatlang.Script.Hebrew.langs()
+    assert hebrew.len() == 2
+    assert hebrew[0] == whatlang.Lang.Heb
+    assert hebrew[1] == whatlang.Lang.Yid
+    assert whatlang.Script.Latin.langs().len() == 37
+    assert whatlang.Script.Cyrillic.langs().len() == 6
+    assert whatlang.Script.Bengali.langs().len() == 1
+    assert whatlang.Script.Bengali.langs()[0] == whatlang.Lang.Ben
+    assert whatlang.Script.Mandarin.langs().len() == 1
+    assert whatlang.Script.Mandarin.langs()[0] == whatlang.Lang.Cmn
+}
+
+test "script name roundtrip and lang coverage" {
+    let scripts = whatlang.Script.all()
+    for i in 0..scripts.len() {
+        assert whatlang.Script.from_name(scripts[i].name())
+            == .Some(scripts[i])
+    }
+    // Every language belongs to at least one script, as in Rust.
+    let langs = whatlang.Lang.all()
+    for i in 0..langs.len() {
+        let found = false
+        for s in 0..scripts.len() {
+            let members = scripts[s].langs()
+            for m in 0..members.len() {
+                if members[m] == langs[i] { found = true }
+            }
+        }
+        assert found
+    }
+}

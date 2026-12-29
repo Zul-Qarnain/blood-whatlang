@@ -1,0 +1,97 @@
+namespace whatlang.examples.detect_messages
+
+/// Detect the language of sample chat messages and route
+/// Bangla vs English replies. All messages are fake. This
+/// package declares `caps: []`, so the example prints with
+/// `dbg` (no host capability needed) instead of stdio.
+/// Run: blood run whatlang.examples.detect_messages.main
+pub fn main() {
+    let messages = [
+        "আসসালামু আলাইকুম, আমি একটি লাল শার্ট কিনতে চাই। দাম কত এবং ডেলিভারি পেতে কত দিন লাগবে?",
+        "Hello, I want to buy a red shirt. How much does it cost and how long will delivery take?",
+        "আমার অর্ডারটি এখনো পৌঁছায়নি, দয়া করে একটু দেখবেন কি সমস্যা হয়েছে?",
+        "My order has not arrived yet, could you please check what happened to it?",
+        "Hola, quiero comprar una camisa roja. ¿Cuánto cuesta y cuánto tarda la entrega?",
+        "नमस्ते, मैं एक लाल शर्ट खरीदना चाहता हूँ। इसकी कीमत क्या है?",
+        "こんにちは、赤いシャツを買いたいのですが、値段はいくらですか？",
+        "ami ekta lal shirt kinte chai, dam koto hobe?",
+        "12345",
+    ]
+    for i in 0..messages.len() {
+        match whatlang.detect(messages[i]) {
+            .Some(info) => {
+                let route = if info.lang == whatlang.Lang.Ben {
+                    "reply in Bangla"
+                } else if info.lang == whatlang.Lang.Eng {
+                    "reply in English"
+                } else {
+                    "route to ${info.lang.eng_name()} support"
+                }
+                let line = "${info.lang.eng_name()} (${info.lang.code()})"
+                line.push(" script=${info.script.name()}")
+                line.push(" confidence=${info.confidence}")
+                line.push(" reliable=${info.is_reliable()} -> $route")
+                let _ = dbg(line)
+            },
+            .None => {
+                let _ = dbg("no language detected -> ask the customer")
+            },
+        }
+    }
+
+    // Restrict answers to the languages your team speaks.
+    let detector = whatlang.Detector.with_allowlist(
+        [whatlang.Lang.Ben, whatlang.Lang.Eng])
+    match detector.detect("There is no reason not to learn Esperanto.") {
+        .Some(info) => {
+            let _ = dbg("allowlist [ben, eng] answers ${info.lang.code()}")
+        },
+        .None => {
+            let _ = dbg("allowlist [ben, eng] answers none")
+        },
+    }
+
+    // The rest of the API in one tour.
+    let plain = whatlang.Detector.new()
+    match plain.detect_lang("আমি বাংলায় গান গাই এবং ঢাকায় থাকি।") {
+        .Some(lang) => {
+            let _ = dbg("Detector.detect_lang -> ${lang.code()} (${lang.name()})")
+        },
+        .None => { let _ = dbg("Detector.detect_lang -> none") },
+    }
+    match plain.detect_script("Привет всем!") {
+        .Some(script) => {
+            let _ = dbg("Detector.detect_script -> ${script.name()}")
+        },
+        .None => { let _ = dbg("Detector.detect_script -> none") },
+    }
+    let no_english = whatlang.Detector.with_denylist([whatlang.Lang.Eng])
+    match no_english.detect_lang(
+        "Jen la trinkejo fermitis, ni iras tra mallumo kaj pluvo.") {
+        .Some(lang) => {
+            let _ = dbg("denylist [eng] -> ${lang.code()}")
+        },
+        .None => { let _ = dbg("denylist [eng] -> none") },
+    }
+    match whatlang.detect_lang("Bonjour le monde, comment allez-vous aujourd'hui?") {
+        .Some(lang) => { let _ = dbg("detect_lang -> ${lang.code()}") },
+        .None => { let _ = dbg("detect_lang -> none") },
+    }
+    match whatlang.detect_script("বাংলা ভাষা") {
+        .Some(script) => { let _ = dbg("detect_script -> ${script.name()}") },
+        .None => { let _ = dbg("detect_script -> none") },
+    }
+    let _ = dbg("${whatlang.Lang.all().len()} languages, ${whatlang.Script.all().len()} scripts")
+    match whatlang.Lang.from_code("ben") {
+        .Some(lang) => {
+            let _ = dbg("from_code ben -> ${lang.eng_name()} / ${lang.name()}")
+        },
+        .None => { let _ = dbg("from_code ben -> none") },
+    }
+    match whatlang.Script.from_name("Bengali") {
+        .Some(script) => {
+            let _ = dbg("Script.from_name Bengali -> ${script.langs().len()} language(s)")
+        },
+        .None => { let _ = dbg("Script.from_name Bengali -> none") },
+    }
+}

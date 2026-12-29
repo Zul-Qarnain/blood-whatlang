@@ -1,0 +1,75 @@
+whatlang for Blood — attribution notice
+========================================
+
+This package is a Blood-language port of the Rust crate
+"whatlang" version 0.18.0, a fast and lightweight language
+identification library:
+
+  https://github.com/greyblake/whatlang-rs
+  https://crates.io/crates/whatlang
+
+whatlang is itself a derivative work of "Franc" by
+Titus Wormer:
+
+  https://github.com/wooorm/franc
+
+The detection algorithm (script counting, alphabet scoring,
+Cavnar-Trenkle trigram rank distance), the 51 trigram
+profiles, the Latin/Cyrillic alphabets, the script Unicode
+ranges, and the language/script metadata in this package are
+derived from whatlang 0.18.0. The generated tables in
+src/tables.blood are produced from the crate sources by
+tools/generate_tables.py. Test vectors in tests/ include
+cases ported from the whatlang test suite and documentation.
+
+whatlang is distributed under the MIT license:
+
+  MIT License
+
+  Copyright (c) Serhii Potapov
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+Franc is distributed under the MIT license:
+
+  The MIT License (MIT)
+
+  Copyright (c) 2014 Titus Wormer <tituswormer@gmail.com>
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+This Blood port is Copyright (c) 2026 Mohammad Shihab
+Hossain and is also distributed under the MIT license; see
+LICENSE.
