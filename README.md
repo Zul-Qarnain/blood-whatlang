@@ -3,6 +3,7 @@
 [![CI](https://github.com/Zul-Qarnain/blood-whatlang/actions/workflows/ci.yml/badge.svg)](https://github.com/Zul-Qarnain/blood-whatlang/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-orange.svg)](https://blood.supply)
+[![BloodPkg](https://bloodpkg.org/badge/zul-qarnain/blood-whatlang.svg)](https://bloodpkg.org/pkg/zul-qarnain/blood-whatlang/)
 
 Fast, lightweight language identification for the
 [Blood](https://blood.supply) programming language: give it a
